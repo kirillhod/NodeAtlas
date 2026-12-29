@@ -283,9 +283,9 @@ so an uncommitted edit during the run also marks it invalid.
   `QA_REPORT.md`, commit bodies or `docs/agent/`. The test is the reader: a sentence that
   only makes sense to someone who has seen the repository is a developer sentence, and it
   goes to a developer document.
-- **The README keeps one short `Development` section of links only** — tests, report,
-  roadmap, the `docs/agent/` procedures, and this file. It carries no counts, matrix
-  results or release state, so the rule above still holds.
+- **The README is for repository visitors only.** It does not link to agent or
+  developer documents such as `AGENTS.md`, `docs/agent/`, tests, the report or the
+  roadmap; those live in the repository for contributors to find.
 - **Each fact has one home.** Measurements → `NodeGraph_Export_Report.md`; test counts and
   inventory → `tests/README.md` and `QA_REPORT.md`; workflow → `docs/agent/`; scope and
   next work → [`ROADMAP.md`](ROADMAP.md); repository state (tags, releases, submissions)
