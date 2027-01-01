@@ -58,7 +58,7 @@ matches a heading prefix (`M7`). Use `--max-lines N` when a section is still too
 | New OS or display scaling | `preferences.py` (desktop branches), `capture.py` (`capture_tile`) | report §7 items 3 and 16 | [`live-check.md`](live-check.md) §2 |
 | Release, version, tag | [`release.md`](release.md) | - | full matrix recorded in `QA_REPORT.md` |
 | Extension platform submission | - | - | owner-only; no agent file, the agent prepares files and stops |
-| Transparent background (not shipped) | `reference/prototypes/matte_*` | report §11.14 | prototype only; do not wire into the pipeline |
+| Transparent background prototypes (not shipped) | `reference/prototypes/matte_*` | report §11.14 | prototype only; do not wire into the pipeline |
 
 ## Reading recipe
 

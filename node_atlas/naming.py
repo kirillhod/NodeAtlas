@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import string
 from datetime import datetime
 
 import bpy
@@ -74,8 +75,11 @@ def _filename_fields(context) -> dict:
 
 def render_filename(pattern: str, fields: dict) -> str:
     try:
+        for _literal, field_name, _spec, _conversion in string.Formatter().parse(pattern):
+            if field_name is not None and field_name not in fields:
+                raise KeyError(field_name)
         name = pattern.format(**fields)
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, IndexError, AttributeError):
         name = "{blend}_{tree}_{date}.png".format(**fields)
     if not name.lower().endswith(".png"):
         name += ".png"

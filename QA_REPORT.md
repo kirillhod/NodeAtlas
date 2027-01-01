@@ -31,7 +31,8 @@
 The host has two 2048×1152 displays at a 125% OS scale. GUI tests run on the primary
 display; physical second-monitor placement is not scripted. Effective UI scales
 1.0/1.25/1.5/2.0 are covered by changing `view.ui_scale` (Resolution Scale), because
-`system.ui_scale` is read-only and follows the OS.
+`system.ui_scale` is read-only and Blender recomputes it as OS scaling × `view.ui_scale`
+after a redraw.
 
 Fixtures are generated locally by `tests/fixtures/make_scene_*.py` with Blender 4.2.23
 so the resulting `.blend` files open in all tested versions. Generated fixtures are

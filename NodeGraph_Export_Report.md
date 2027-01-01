@@ -25,7 +25,7 @@
 3. **Main finding:** Blender **5.2+** exposes [`Window.screenshot(region=..., use_alpha=...)`](https://docs.blender.org/api/current/bpy.types.Window.html#bpy.types.Window.screenshot), which returns raw RGBA pixels. This removes temporary PNGs, render-setting mutations, and the mandatory Pillow dependency: capture only the node canvas and stitch with [NumPy](https://numpy.org/doc/stable/) + [`imbuf`](https://docs.blender.org/api/current/imbuf.html).
 4. **Recommended path:** tiled raster capture with exact `WINDOW`-region cropping, automatic area maximization/UI hiding, state restoration in `finally`, overlapping tiles with feathering, and a fallback to [`bpy.ops.screen.screenshot_area`](https://docs.blender.org/api/current/bpy.ops.screen.html#bpy.ops.screen.screenshot_area) for Blender 4.2–5.1. Vector/HTML export is a separate branch, not the MVP: it does not reproduce Blender pixels.
 5. **Main pitfall (Blender 5.3, `ui_scale = 1.25`):** [`view2d.view_to_region(node.location)`](https://docs.blender.org/api/current/bpy.types.View2D.html#bpy.types.View2D.view_to_region) **does not** match where the node is actually drawn. Node positions are scaled by the effective UI scale, while [`Node.dimensions`](https://docs.blender.org/api/current/bpy.types.Node.html#bpy.types.Node.dimensions) is not scaled by the system part. The error grows with distance from the graph origin. The correct formula is in §4.3; it was verified on 24 nodes to within 1–2 px. Without it, tiled export cannot be assembled.
-6. **DPI independence is achieved with zoom, not with system settings.** `system.ui_scale`/`dpi` are read-only, but [`preferences.view.ui_scale`](https://docs.blender.org/api/current/bpy.types.PreferencesView.html#bpy.types.PreferencesView.ui_scale) (Resolution Scale) is **writable** (0.5–6.0). Effective scale `S = system.ui_scale * view.ui_scale`; output density `D` (pixels per node unit) is set by `upp = S/D`. Verified: `D = 0.5…17`, output size independent of the starting view. `D_max = S/0.43311`: 2.886 at `S=1.25`, 5.77 at `view=2`, **17.3 at `view=6`**. Monitor resolution does not cap `D` — only tile count, time, and the practical memory limit.
+6. **DPI independence is achieved with zoom, not with system settings.** `system.ui_scale`/`dpi` are read-only, but [`preferences.view.ui_scale`](https://docs.blender.org/api/current/bpy.types.PreferencesView.html#bpy.types.PreferencesView.ui_scale) (Resolution Scale) is **writable** (0.5–6.0). Effective scale `S = preferences.system.ui_scale` after a redraw (Blender already folds OS scaling and `view.ui_scale` into it); output density `D` (pixels per node unit) is set by `upp = S/D`. Verified: `D = 0.5…17`, output size independent of the starting view. `D_max = S/0.43311`: 2.886 at `S=1.25`, 5.77 at `view=2`, **17.3 at `view=6`**. Monitor resolution does not cap `D` — only tile count, time, and the practical memory limit.
 7. **Global padding is captured, not painted.** The content is anchored at `padding + PAD` from the tile edge, so the `padding` band contains the real graph background (theme color, grid dots), and the outer `PAD` pixels are cropped away. Verified 0/20/40/120 px with `holes = 0`; outer rows/columns match the background (no frame or scrollbar). The active-node outline extends beyond `Node.dimensions`; selection is cleared during export.
 8. **Repeatability:** `view2d.reset()` is not deterministic (it preserves the current center). Priming with [`bpy.ops.node.view_all()`](https://docs.blender.org/api/current/bpy.ops.node.html#bpy.ops.node.view_all) before the exact zoom makes repeated full exports **bit-identical** (0 differing pixels), including across processes and with the maximized area.
 9. **Ctrl+Space matters.** [`bpy.ops.screen.screen_full_area(use_hide_panels=True)`](https://docs.blender.org/api/current/bpy.ops.screen.html#bpy.ops.screen.screen_full_area) grows the `WINDOW` region from 2100×1170 to 2560×1361: the big scene's grid drops from 3×4 to 2×3 tiles and capture time from 0.46 s to 0.21 s. `D_max` is unchanged. Area/region/space references must be re-acquired after the call.
@@ -157,7 +157,7 @@ No public API renders the node editor offscreen. Compositor/`gpu` offscreen APIs
   ```python
   upp = (v2d.region_to_view(100, 0)[0] - v2d.region_to_view(0, 0)[0]) / 100.0
   k   = 1.0 / upp        # px per node unit — for SIZES
-  S   = bpy.context.preferences.system.ui_scale * bpy.context.preferences.view.ui_scale
+  S   = bpy.context.preferences.system.ui_scale  # after redraw; already OS scale * view.ui_scale
   s   = S * k            # px per node unit — for POSITIONS
   ox, oy = v2d.view_to_region(0.0, 0.0, clip=False)   # screen position of graph origin
 
@@ -167,7 +167,7 @@ No public API renders the node editor offscreen. Compositor/`gpu` offscreen APIs
   bottom = top - node.dimensions.y * k
   ```
 
-  The graph origin `(0, 0)` is the only point where both mappings coincide, so tests “near zero” do not catch the problem. At effective UI scale 1 (`system.ui_scale * view.ui_scale = 1`) the factor is 1 and the discrepancy disappears. `system.ui_scale` is read-only but readable; `preferences.view.ui_scale` is writable.
+  The graph origin `(0, 0)` is the only point where both mappings coincide, so tests “near zero” do not catch the problem. At effective UI scale 1 (`system.ui_scale = 1` after redraw) the factor is 1 and the discrepancy disappears. `system.ui_scale` is read-only but readable; `preferences.view.ui_scale` is writable.
 - `Node.location_absolute` is absent on some Blender 4.2 node types (for example `ShaderNodeTexNoise`). Read it with `getattr` and otherwise sum `node.location` up the parent chain, as `bounds.absolute_location` does; without the fallback every 4.2 export fails with `AttributeError`.
 - `region.width`, `region.height`, `region.x`, `region.y` — pixels; region origin is the **bottom-left** corner.
 - [`bpy.ops.view2d.pan(deltax, deltay)`](https://docs.blender.org/api/current/bpy.ops.view2d.html#bpy.ops.view2d.pan) — pans in pixels. **The sign is inverted relative to intuition:** with `deltax = +100`, on-screen content moves by −100 px (verified via `view_to_region(0,0)` before/after). Linearity is exact across the range: requests of 100/500/1000/2000/3000 px produced −100/−498/−998/−1999/−2998 px (rounding ≤ 2 px, no clamp), also at `upp = 0.63` and `1.60`. Therefore, to move content left by `step_x`, call `pan(+step_x, ...)`; to move content up (next row below), call `pan(..., -step_y)`.
@@ -184,7 +184,7 @@ No public API renders the node editor offscreen. Compositor/`gpu` offscreen APIs
 **Output-density normalization (the “Output Image DPI” replacement).** Density is `D` pixels per node unit. It is independent of the monitor and current zoom when the editor scale is set explicitly:
 
 ```python
-S    = system_ui_scale * view_ui_scale   # effective UI scale
+S    = system_ui_scale                   # effective UI scale after redraw (already includes view.ui_scale)
 D    = output_dpi / 96.0                 # 96 = canonical "100%"; default D = 1.0
 upp  = S / D                             # target units-per-pixel
 # set upp via zoom_border, then MEASURE the actual upp
@@ -192,7 +192,7 @@ k    = 1.0 / upp_measured                # px per unit — sizes
 s    = S * k                             # px per unit — positions
 ```
 
-- `system_ui_scale` is `preferences.system.ui_scale` (OS DPI, read-only); `view_ui_scale` is `preferences.view.ui_scale` (Resolution Scale, **writable**, 0.5–6.0). On another monitor `upp` changes, but **not** `D` or the output size.
+- `system_ui_scale` is `preferences.system.ui_scale` after a redraw: the effective UI scale, already equal to OS scaling × `view_ui_scale` (read-only); `view_ui_scale` is `preferences.view.ui_scale` (Resolution Scale, **writable**, 0.5–6.0); the OS-only factor is `system_ui_scale / view_ui_scale`. On another monitor `upp` changes, but **not** `D` or the output size.
 - `D = 1.0` is “canonical 100%”: 1 px per node unit, as at 1:1 with `ui_scale = 1`.
 - Limits: `D_max = S / 0.43311` (2.886 at `S = 1.25`; 5.77 at `view = 2`; 17.3 at `view = 6`), `D_min = S / 20`. Clamp outside the range and warn the user.
 - `Node.dimensions` is in node units and independent of zoom, but **depends on `view.ui_scale`** (doubles at 2.0). Consequently, at a fixed `D` the pixel size of content stays almost constant, while at `D_max` it grows with `view.ui_scale` — that is the density bypass (§11.9).
@@ -308,7 +308,7 @@ Only items verified on a live Blender 5.3.0 or hard platform constraints are lis
     anti-aliasing, not a fade; 5.1.2 and newer are flat.
 18. **License.** Official extensions require a GPL-compatible license; competitors are [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html). If code is borrowed, comply with GPL; preferably write original code.
 19. **⚠️ Buffer orientation and crop (verified).** `imbuf`, the `np.frombuffer` screenshot, and the final array are **bottom-up** (row 0 = bottom PNG row; verified with colored bands). Content is at the top of the canvas, so crop `canvas[UH - fh - PAD : ...]` (no `+1`). A naive `canvas[PAD : PAD + fh]` cuts off the top of the graph: on a 3-row test the whole row disappeared, margins became 1005/672 instead of 40/40. The error is invisible without margin/coverage checks and does not break seams. The `+1` variant adds one uncovered row; only a filled padding masks it, so with the real background assert `wsum > 0`.
-20. **Zoom cannot be set with `zoomfacx/zoomfacy`.** Any explicit factor on `zoom_in`/`zoom_out` jumps to the `upp = 0.43311` clamp; the no-argument step is ≈0.925/1.0816. Exact scale requires `zoom_border` (linear, error ≤ 0.2 %), clamped to `upp ∈ [0.43311, 20.01]`. Density limit: `D_max = S/0.43311`, where `S = system.ui_scale * view.ui_scale`: 2.886 at `S=1.25`, 5.77 at view=2, 17.3 at view=6 (D=17 verified).
+20. **Zoom cannot be set with `zoomfacx/zoomfacy`.** Any explicit factor on `zoom_in`/`zoom_out` jumps to the `upp = 0.43311` clamp; the no-argument step is ≈0.925/1.0816. Exact scale requires `zoom_border` (linear, error ≤ 0.2 %), clamped to `upp ∈ [0.43311, 20.01]`. Density limit: `D_max = S/0.43311`, where `S = preferences.system.ui_scale` after redraw (OS scale × `view.ui_scale`): 2.886 at `S=1.25`, 5.77 at view=2, 17.3 at view=6 (D=17 verified).
 21. **Padding is density-independent and the band is the real background.** The setting is stored in units (1 unit = 1 px at 96 DPI) and converted with `padding_px = round(units * used_dpi / 96)`, so the margin keeps its proportion to the graph at any `D`; using `k = D/S` instead would halve the band on a high-UI-scale screen while the content stays the same size. At `D=2` 20 units become 40 px (4469×1250 on `scene_both`, verified); at `D=0.5` they become 10 px. `padding_px` is part of the capture area (`M = padding_px + PAD_eff`); **do not fill** the band — it must contain the real graph background. Account for the node's outer contour/glow: it is not included in `Node.dimensions`; apply `VIS = ceil(2.5 * view.ui_scale)` so the outline stays out of the band.
 22. **Repeatability: `view2d.reset()` is not suitable; `node.view_all()` is.** Reset preserves the current center, so the rasterization phase drifts: two reset runs had mean abs diff 0.67 and 1.8 % pixels > 2. With `node.view_all()` before zoom, three full runs (including after other exports) and two cross-process runs had **0 differing pixels**. This is the recommended deterministic mode; differences across machines/GPU/fonts remain possible.
 23. **Maximize the area (Ctrl+Space) for speed.** `screen_full_area(use_hide_panels=True)` grows the `WINDOW` region from 2100×1170 to 2560×1361: big-scene grid 3×4 → 2×3, capture 0.46 → 0.21 s. `D_max` is unchanged. After maximizing, old `area`/`region`/`space` are invalid — re-acquire; restore by calling the operator again.
@@ -360,7 +360,7 @@ The algorithm is not a sketch: it describes the **validated** prototype ([`tilin
 1. **Preparation (once).** Check the context; save state: view, region visibility, `show_gizmo`, `overlay.show_context_path`, `smooth_view`, cursor, node selection/active, `preferences.view.ui_scale`, and the editor's tree/pin. Set `smooth_view = 0`. Select the tree: `space.pin = False` → `space.tree_type` (`ShaderNodeTree`/`GeometryNodeTree`/`CompositorNodeTree`/`TextureNodeTree`) → `space.show_backdrop = False` (compositor) → `space.pin = True` → `space.node_tree = <tree>`; for the compositor in 5.3 the tree is `scene.compositing_node_group`. **Maximize the area** (`bpy.ops.screen.screen_full_area(use_hide_panels=True)`, Ctrl+Space) and **re-acquire** `area`/`region`/`space` — old references may be invalid. Hide header/toolbar/sidebar/asset shelf/context path, disable gizmo, **clear node selection and active** (the active-node contour is outside `Node.dimensions` and eats padding).
 
    **Selected-only mode (if requested):** keep the original tree, duplicate it (`tmp = tree.copy()`), build the keep set from `node.select` (add descendants of selected frames), unparent kept nodes whose parent is not kept while preserving `location_absolute`, remove all other nodes, assign `space.node_tree = tmp`, redraw, then capture. At the end restore the original tree and `bpy.data.batch_remove([tmp])`. Hidden selected nodes are skipped; if nothing is selected, warn. Crop-only and `node.hide` are **not** acceptable substitutes (§11.15).
-2. **Normalize the view for the chosen density.** Deterministic base: **`bpy.ops.node.view_all()`**, not `view2d.reset()` (reset keeps the current center and the rasterization phase drifts; see §11.10). Then set `upp = S / D`, where `S = system.ui_scale * view.ui_scale` and `D = output_dpi / 96` (§4.3): loop “measure `upp` → `zoom_border` around the center / `zoom_in|zoom_out` step” until the error is < 0.2 %. Then **measure** the actual scale:
+2. **Normalize the view for the chosen density.** Deterministic base: **`bpy.ops.node.view_all()`**, not `view2d.reset()` (reset keeps the current center and the rasterization phase drifts; see §11.10). Then set `upp = S / D`, where `S = preferences.system.ui_scale` after redraw (already OS scale × `view.ui_scale`) and `D = output_dpi / 96` (§4.3): loop “measure `upp` → `zoom_border` around the center / `zoom_in|zoom_out` step” until the error is < 0.2 %. Then **measure** the actual scale:
 
    ```python
    upp = (v2d.region_to_view(100, 0)[0] - v2d.region_to_view(0, 0)[0]) / 100.0
@@ -391,7 +391,7 @@ The algorithm is not a sketch: it describes the **validated** prototype ([`tilin
 
 ### 6.3. Options
 
-- **Density:** `output_dpi` (default 96 = `D 1.0`; agreed), internally `D = output_dpi/96`, `upp = S/D`; clamp to `D_max = S/0.43311` (§11.9). `S = system.ui_scale * view.ui_scale`.
+- **Density:** `output_dpi` (default 96 = `D 1.0`; agreed), internally `D = output_dpi/96`, `upp = S/D`; clamp to `D_max = S/0.43311` (§11.9). `S = preferences.system.ui_scale` after redraw (already OS scale × `view.ui_scale`).
 - **Global padding:** exact **final-image pixels** (agreed; default 20); part of the capture area as `padding + PAD_eff`; the band keeps the real background, no fill.
 - **PAD/OVERLAP:** scale with UI scale: `PAD_eff = max(16, ceil(8*view.ui_scale))`, `OVERLAP_eff = max(120, 2*PAD_eff+32)`.
 - **Megapixel limit:** hard memory cap; warn when approaching `D_max`.
@@ -607,7 +607,7 @@ Working formula (verified on 24 nodes, error ≤ 2 px):
 ```python
 upp = (v2d.region_to_view(100, 0)[0] - v2d.region_to_view(0, 0)[0]) / 100.0
 k = 1.0 / upp
-S = system.ui_scale * view.ui_scale
+S = system.ui_scale  # after redraw; already OS scale * view.ui_scale
 s = S * k
 ox, oy = v2d.view_to_region(0.0, 0.0, clip=False)
 left = ox + s * node.location_absolute.x
@@ -666,7 +666,7 @@ This run used the correct top-anchored crop ([`tiling5_test.py`](reference/proto
 
 ### 11.7. Global padding and DPI normalization
 
-Scene `scene_both.blend` (M_Small: 4 nodes; M_Uniq: 24 nodes), `FILL_PADDING = False` (real background captured). `system.ui_scale = 1.25`, `dpi = 90` (read-only). Target `upp = S/D`, `S = system.ui_scale * view.ui_scale`; base `node.view_all()`, then exact `zoom_border`.
+Scene `scene_both.blend` (M_Small: 4 nodes; M_Uniq: 24 nodes), `FILL_PADDING = False` (real background captured). OS scale 1.25, `dpi = 90` (read-only). Target `upp = S/D`, `S = preferences.system.ui_scale` after redraw (OS scale × `view.ui_scale`); base `node.view_all()`, then exact `zoom_border`.
 
 | Run | D | view.ui_scale | content, px | final, px | holes | grid | capture/stitch |
 |---|---|---|---|---|---|---|---|
@@ -712,9 +712,9 @@ After the fix: all rows are present, `holes = 0`, and the position check finds a
 
 ### 11.9. Maximum DPI, screen resolution, and bypassing the limit
 
-`preferences.view.ui_scale` (Resolution Scale) is **writable** (0.5–6.0); `system.ui_scale` and `dpi` are read-only. Effective scale `S = system.ui_scale * view.ui_scale`; the zoom limit in `upp` is independent of `S` and equals 0.43311. Therefore:
+`preferences.view.ui_scale` (Resolution Scale) is **writable** (0.5–6.0); `system.ui_scale` and `dpi` are read-only. Effective scale `S = preferences.system.ui_scale` after redraw (already OS scale × `view.ui_scale`); the zoom limit in `upp` is independent of `S` and equals 0.43311. Therefore:
 
-| `view.ui_scale` | `S` (system 1.25) | `D_max = S/0.43311` | big scene at `D_max`, px | MP | float32 accumulator |
+| `view.ui_scale` | `S` (OS scale 1.25) | `D_max = S/0.43311` | big scene at `D_max`, px | MP | float32 accumulator |
 |---|---|---|---|---|---|
 | 1.0 | 1.25 | 2.886 | 12 234 × 10 311 | 126 | ≈ 2.0 GB |
 | 2.0 | 2.50 | 5.77 | 24 459 × 20 615 | 504 | ≈ 8.1 GB |
@@ -739,7 +739,7 @@ How to go beyond: (a) raise `view.ui_scale` to 6 (the main path); (b) raise OS s
 ### 11.11. Summary of the two requested features
 
 - **Global padding** — the `padding` units are converted to final pixels (`padding_px = round(units * used_dpi / 96)`) and are physically part of the capture (`M = padding_px + PAD_eff`); final size `ceil(content) + 2·padding_px`; the band contains the **real graph background** (theme color, grid dots), no fill. Verified 0/20/40/120 px, `holes = 0`; outer rows/columns match the background. The active-node contour is outside `Node.dimensions` (≈3 px at 1×, ≈16 px at 6×) — clear selection or add `VIS ≈ ceil(2.5*view.ui_scale)`.
-- **DPI independence** — explicit zoom: `D` is user-defined, `upp = S/D`, `S = system.ui_scale * view.ui_scale`. Verified `D = 0.5…17` with ≤ 0.1 % error; writable `view.ui_scale` raises `D_max = S/0.43311` from 2.886 to 5.77 (view=2) and 17.3 (view=6). **Agreed:** the setting is named `output_dpi` (96 = `D 1.0`), and `padding` is stored in density-independent units (1 unit = 1 px at 96 DPI) converted with `round(units * used_dpi / 96)`. The PNG carries a `pHYs` chunk with the effective (clamped) DPI; imbuf's fixed 72-dpi `pHYs`/EXIF metadata is replaced on save.
+- **DPI independence** — explicit zoom: `D` is user-defined, `upp = S/D`, `S = preferences.system.ui_scale` after redraw (already OS scale × `view.ui_scale`). Verified `D = 0.5…17` with ≤ 0.1 % error; writable `view.ui_scale` raises `D_max = S/0.43311` from 2.886 to 5.77 (view=2) and 17.3 (view=6). **Agreed:** the setting is named `output_dpi` (96 = `D 1.0`), and `padding` is stored in density-independent units (1 unit = 1 px at 96 DPI) converted with `round(units * used_dpi / 96)`. The PNG carries a `pHYs` chunk with the effective (clamped) DPI; imbuf's fixed 72-dpi `pHYs`/EXIF metadata is replaced on save.
 - **Storage:** global defaults in `AddonPreferences` (`output_dpi`, `padding`, MP limit), overridable in the export panel for one run.
 - **Repeatability:** `node.view_all()` + `zoom_border` is bit-identical (0 differences) across three runs and two processes; `view2d.reset()` is not. Details in §11.10.
 

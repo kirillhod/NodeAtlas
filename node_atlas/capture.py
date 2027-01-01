@@ -227,7 +227,7 @@ def apply_appearance(backdrop, grid_levels, link_alpha) -> list[str]:
     """Best-effort apply of the appearance values a capture changes.
 
     Returns one message per failed value instead of raising: the normal restore
-    logs them as warnings, the recovery operator reports them as errors.
+    reports them as job warnings, the recovery operator reports them as errors.
     """
     errors: list[str] = []
     if backdrop is not None:
@@ -746,7 +746,9 @@ def _restore_flags(space, snapshot: EditorSnapshot) -> None:
         _restore_attr(space, "show_region_ui", snapshot.ui)
         _restore_attr(space, "show_region_toolbar", snapshot.toolbar)
         _restore_attr(space, "show_gizmo", snapshot.gizmo)
-        _restore_attr(space.overlay, "show_context_path", snapshot.context_path)
+        overlay = getattr(space, "overlay", None)
+        if overlay is not None:
+            _restore_attr(overlay, "show_context_path", snapshot.context_path)
         _restore_attr(space, "show_backdrop", snapshot.backdrop)
 
 
@@ -804,9 +806,15 @@ def _apply_tree_state(
     except Exception as exc:
         errors.append(f"{label} failed: {exc}")
     if flags:
-        _restore_flags(space, snapshot)
+        try:
+            _restore_flags(space, snapshot)
+        except Exception as exc:
+            errors.append(f"{label} flags failed: {exc}")
     if selection:
-        _restore_selection(snapshot, errors)
+        try:
+            _restore_selection(snapshot, errors)
+        except Exception as exc:
+            errors.append(f"{label} selection failed: {exc}")
     return True
 
 
@@ -839,7 +847,7 @@ def _restore_body(
         snapshot.theme_grid_levels,
         snapshot.link_highlight_alpha,
     ):
-        log.warning("%s", message)
+        warnings.append(message)
     if snapshot.pin and not effective_pin(snapshot.tree_type, snapshot.pin):
         warnings.append(
             "Compositor pin is disabled on Blender 4.2-4.5 to avoid a native crash"

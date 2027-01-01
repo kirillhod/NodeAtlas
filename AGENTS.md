@@ -116,7 +116,7 @@ Verified on Blender 5.3.0. Violating them yields plausible-looking but wrong ima
    ```python
    upp = (v2d.region_to_view(100, 0)[0] - v2d.region_to_view(0, 0)[0]) / 100.0
    k   = 1.0 / upp                      # px per node unit — sizes
-   S   = prefs.system.ui_scale * prefs.view.ui_scale
+   S   = prefs.system.ui_scale          # effective after redraw (OS × view.ui_scale)
    s   = S * k                          # px per node unit — positions
    ox, oy = v2d.view_to_region(0.0, 0.0, clip=False)
    left = ox + s * node.location_absolute.x

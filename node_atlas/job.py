@@ -266,17 +266,18 @@ class ExportJob:
         view_scale = prefs.view.ui_scale
         ui_prop = prefs.view.bl_rna.properties["ui_scale"]
         max_view = float(getattr(ui_prop, "hard_max", 6.0))
-        planned, new_view, max_effective = bounds.planned_scale(
+        plan = bounds.plan_density(
             self.settings.output_dpi, effective_scale, view_scale, max_view
         )
-        if new_view > view_scale + 1e-6:
-            prefs.view.ui_scale = new_view
+        if plan.view_scale > view_scale + 1e-6:
+            prefs.view.ui_scale = plan.view_scale
             capture.redraw(window, area, region)
             effective_scale = prefs.system.ui_scale
             view_scale = prefs.view.ui_scale
-        target, used_dpi, dpi_max = bounds.target_upp(
-            self.settings.output_dpi, effective_scale
-        )
+            plan = bounds.plan_density(
+                self.settings.output_dpi, effective_scale, view_scale, max_view
+            )
+        target, used_dpi, dpi_max = plan.upp, plan.used_dpi, plan.max_dpi
         self.used_dpi = used_dpi
         self.padding_px = bounds.padding_px(self.settings.padding, used_dpi)
         if abs(used_dpi - self.settings.output_dpi) > 0.5:

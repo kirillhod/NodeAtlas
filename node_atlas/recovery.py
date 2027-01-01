@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import time
 from dataclasses import asdict, dataclass
 
 import bpy
@@ -43,7 +42,6 @@ class Appearance:
     link_alpha: float | None = None
     ui_scale: float = 1.0
     smooth_view: int = 1
-    saved_at: float = 0.0
 
 
 def path() -> str | None:
@@ -71,7 +69,6 @@ def current() -> Appearance:
         link_alpha=float(color[3]) if color is not None else None,
         ui_scale=float(prefs.view.ui_scale),
         smooth_view=int(prefs.view.smooth_view),
-        saved_at=time.time(),
     )
 
 
@@ -238,7 +235,6 @@ def _appearance(data) -> Appearance | None:
         link_alpha=alpha,
         ui_scale=ui_scale,
         smooth_view=int(round(smooth_view)),
-        saved_at=_number(data.get("saved_at")) or 0.0,
     )
 
 

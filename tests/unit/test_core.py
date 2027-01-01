@@ -590,6 +590,26 @@ def test_render_filename():
         == "scene_Material_20260101-000000.png",
         "unknown token falls back",
     )
+    check(
+        naming.render_filename("{0}.png", fields)
+        == "scene_Material_20260101-000000.png",
+        "positional field falls back",
+    )
+    check(
+        naming.render_filename("{blend.upper}.png", fields)
+        == "scene_Material_20260101-000000.png",
+        "attribute access falls back",
+    )
+    check(
+        naming.render_filename("{blend[0]}.png", fields)
+        == "scene_Material_20260101-000000.png",
+        "item access falls back",
+    )
+    check(
+        naming.render_filename("{blend:d}.png", fields)
+        == "scene_Material_20260101-000000.png",
+        "bad format spec falls back",
+    )
 
 
 def test_tree_owner_name():

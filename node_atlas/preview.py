@@ -90,7 +90,7 @@ def estimate(context, prefs, area=None, space=None, region=None) -> Estimate | N
         return None
     bottom = capture.bottom_ui_height(area)
     height = capture.effective_height(region, bottom)
-    if height < 64:
+    if height < 64 or region.width < 64:
         return None
     try:
         system = context.preferences.system.ui_scale
