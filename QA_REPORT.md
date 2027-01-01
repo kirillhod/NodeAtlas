@@ -1,19 +1,19 @@
 # NodeAtlas QA report
 
-**Version:** 1.7.3<br>
-**Date:** 24 November 2026<br>
+**Version:** 1.7.4<br>
+**Date:** 1 January 2027<br>
 **Platforms:** Windows, GUI sessions only
 
-> **1.7.3.** Maintenance release for the export plumbing: the start-up editor state is a
-> typed reference, the per-tile content geometry lives in one object, and the density and
-> restore stages are shared. No capture geometry, stitching constant or PNG output changed;
-> the only visible edit is that the sidebar's max-DPI hint now appears only when a size
-> estimate is available.
+> **1.7.4.** Maintenance release for the hardening findings: each Blender instance keeps
+> its own recovery marker, the capture-area preview uses the planned view scale, malformed
+> filename patterns fall back to the default name, appearance-restore failures are reported
+> as export warnings, and a narrow or overlay-less editor is guarded. No capture geometry,
+> stitching constant or PNG output changed.
 >
-> Source checks for this tree: **38/38 GUI runs on Blender 5.3.0**, **6/6 legacy/state
-> checks on 4.2.23** and **5/5 compositor/group/recovery checks on 5.1.2**, plus the unit
-> suite. The five-version 1.7.2 matrix remains the baseline; the 1.7.3 artifact is in
-> [Packaging](#packaging).
+> Source checks for this tree: **38/38 GUI runs passed on each of 4.2.23, 4.5.9, 5.1.2,
+> 5.2.4 and 5.3.0** (190/190 total), and the unit suite is **31/31 on each version**. The
+> matrix ran on the commit before the version bump; the later change is the three version
+> fields, covered by the unit suite. The 1.7.4 artifact is in [Packaging](#packaging).
 >
 > The detailed tables below are the 1.3.6 baseline; 1.4.0 changed sizes only by the
 > `VIS` margin and the padding unit, and later versions added cases.
@@ -69,8 +69,8 @@ blender --background --factory-startup --python tests/unit/test_core.py
 | Shortcut keymap / customization | PASS | PASS | PASS | PASS | PASS |
 | Manifest/`__version__` consistency | PASS | PASS | PASS | PASS | PASS |
 
-Result: **20/20 categories PASS on all five versions** (1.3.6 baseline; the 1.7.2 suite is
-30/30, see the version notes above).
+Result: **20/20 categories PASS on all five versions** (1.3.6 baseline; the 1.7.4 suite is
+31/31, see the version notes above).
 
 ## GUI tests
 
@@ -111,6 +111,14 @@ window, exports a fixture, validates the PNG and editor restoration, then exits.
 | `test_clipboard.py` | PASS, OS clipboard checked | PASS | PASS | PASS | PASS |
 | `test_path.py` | PASS, empty dir refused | PASS | PASS | PASS | PASS |
 | `test_transparent.py` | PASS, transparent padding | PASS | PASS | PASS | PASS |
+
+1.7.4: **38/38 source GUI runs passed on each of the five versions** (190/190 total), and
+the unit suite is 31/31 on each version. `test_recovery_markers` covers two markers, a
+marker written after the folder was first read, clearing only the restored marker and
+choosing the newest actionable marker; `test_recovery.py` adds the same multi-instance
+check in a GUI session, and `test_estimate.py` verifies that 600 DPI uses the planned view
+scale for the preview padding. The matrix ran before the version bump; the later change is
+the three version fields, covered by the unit suite.
 
 1.7.2: **38/38 source GUI runs passed on each of the five versions** (190/190 total), and
 the unit suite is 30/30 on each version. `test_recovery.py` is the new case: it forces the
@@ -204,6 +212,15 @@ without a clamp warning.
 
 ## Packaging
 
+- **1.7.4 artifact:** build and `extension validate` PASS; the zip contains only the
+  manifest and the twelve package modules (`keymap.py` included), with no `__pycache__`.
+  The official installer (`install-file -r user_default -e`) installed it into an isolated
+  `BLENDER_USER_EXTENSIONS` profile on 4.2.23, 4.5.9, 5.1.2, 5.2.4 and 5.3.0, and
+  `test_artifact.py` exported a PNG from `bl_ext.user_default.node_atlas` on each. The
+  classic folder copied into an isolated `scripts/addons` profile enabled `node_atlas` and
+  exported on all five.
+- `node_atlas-1.7.4.zip` SHA256:
+  `6357AE7224F7D001B4C9CABEE59328249EB188436FEFB52AE628D582930B89A5` (43 352 bytes).
 - **1.7.3 artifact:** build and `extension validate` PASS; the zip contains only the
   manifest and the twelve package modules (`keymap.py` included), with no `__pycache__`.
   The artifact was not reinstalled; the 1.7.2 entry below covers the installer path, and
@@ -326,7 +343,8 @@ without a clamp warning.
   and the temporary `*.tmp.png` is removed.
 - A snapshot is taken before mutation and restored in `finally`; a lost area is reported as
   a failure, but `ui_scale`, `smooth_view`, the theme and the link tint are still restored.
-  The recovery marker covers a quit that never reaches restore.
+  The recovery marker covers a quit that never reaches restore; one marker per Blender
+  instance keeps concurrent windows from overwriting or clearing each other's data.
 
 ## Known issues
 

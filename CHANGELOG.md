@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.4
+
+- Keep one editor-recovery marker per Blender window. Two windows exporting at the same
+  time no longer overwrite or clear each other's saved appearance, a marker written by
+  another window is noticed without a restart, and **Restore Editor Settings** removes only
+  the marker it applied.
+- A malformed filename pattern (an unknown or positional field, or an attribute reference)
+  now falls back to the default filename instead of raising an error or leaking text.
+- The capture-area preview uses the same raised **Resolution Scale** as a dense export, so
+  its rectangle and padding match the PNG. The preview hides itself when the Node Editor is
+  too narrow to measure.
+- Appearance-restore warnings now appear as export warnings, and a missing sidebar or
+  overlay no longer stops the rest of the editor state from being restored.
+
 ## 1.7.3
 
 - Maintenance release. The exported PNG, the settings and the shortcuts are unchanged.
