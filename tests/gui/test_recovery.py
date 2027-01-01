@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import traceback
+from dataclasses import asdict
 
 import bpy
 
@@ -172,9 +173,60 @@ def run():
     check(not os.path.exists(RECOVERY_FILE), "the stale marker was not removed")
     print("PASS stale marker")
 
+    # 5. Two instances: another marker is noticed after the first read, and
+    # restoring one marker leaves the other instance's marker untouched.
+    multi = os.path.join(OUT, "markers")
+    os.makedirs(multi, exist_ok=True)
+    previous_override = os.environ.pop("NODEATLAS_RECOVERY_FILE", None)
+    original_folder = recovery.folder
+    recovery.folder = lambda: multi
+    try:
+        recovery.reset_cache()
+        baseline = recovery.current()
+        check(recovery.save(baseline), "could not write baseline marker")
+        baseline_path = os.path.join(multi, os.listdir(multi)[0])
+        recovery.reset_cache()
+        check(job.pending_recovery() is None, "matching marker was offered")
+
+        changed = asdict(baseline)
+        changed["ui_scale"] = baseline.ui_scale + 1.0
+        external = os.path.join(multi, recovery.PREFIX + "external" + recovery.SUFFIX)
+        with open(external, "w", encoding="utf-8") as handle:
+            json.dump({"version": recovery.VERSION, **changed}, handle)
+        found = job.pending_recovery()
+        check(
+            found is not None and close(found.ui_scale, changed["ui_scale"]),
+            "marker written by another instance was not noticed",
+        )
+        recovery.clear_pending()
+        check(
+            not os.path.exists(external) and os.path.exists(baseline_path),
+            "clear_pending removed the wrong marker",
+        )
+
+        damage(capture)
+        restored_marker = os.path.join(multi, recovery.PREFIX + "restore" + recovery.SUFFIX)
+        with open(restored_marker, "w", encoding="utf-8") as handle:
+            json.dump({"version": recovery.VERSION, **asdict(baseline)}, handle)
+        recovery.reset_cache()
+        check(job.pending_recovery() is not None, "restore marker was not offered")
+        result = bpy.ops.node_atlas.restore_editor()
+        check("FINISHED" in result, f"restore operator returned {result}")
+        same_state(capture, original)
+        check(not os.path.exists(restored_marker), "restored marker was not cleared")
+        check(os.path.exists(baseline_path), "restore removed another instance marker")
+        recovery.clear()
+        check(not os.path.exists(baseline_path), "baseline marker was not cleared")
+    finally:
+        recovery.folder = original_folder
+        if previous_override is not None:
+            os.environ["NODEATLAS_RECOVERY_FILE"] = previous_override
+        recovery.reset_cache()
+    print("PASS instance markers")
+
     print(json.dumps({
         "result": "PASS",
-        "cases": ["lost-area", "exception", "marker", "stale"],
+        "cases": ["lost-area", "exception", "marker", "stale", "instance-markers"],
     }, indent=2))
     sys.stdout.flush()
     os._exit(0)

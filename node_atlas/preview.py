@@ -112,7 +112,7 @@ def estimate(context, prefs, area=None, space=None, region=None) -> Estimate | N
         layout = bounds.compute_layout(
             content, region.width, height,
             bounds.padding_px(prefs.padding, plan.used_dpi),
-            view,
+            plan.view_scale,
         )
         return Estimate(
             content=content,

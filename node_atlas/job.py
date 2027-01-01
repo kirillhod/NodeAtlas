@@ -559,7 +559,7 @@ def restore_pending_recovery():
         return None
     errors, warnings = recovery.apply(appearance)
     if not errors:
-        recovery.clear()
+        recovery.clear_pending()
     return errors, warnings
 
 

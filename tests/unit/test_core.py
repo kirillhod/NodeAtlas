@@ -941,6 +941,85 @@ def test_recovery_file():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def test_recovery_markers():
+    import json
+    from dataclasses import asdict, replace
+
+    from node_atlas import recovery
+
+    folder = tempfile.mkdtemp(prefix="nodeatlas_recovery_markers_")
+    previous = os.environ.pop("NODEATLAS_RECOVERY_FILE", None)
+    original_folder = recovery.folder
+    recovery.folder = lambda: folder
+    recovery.reset_cache()
+    try:
+        baseline = recovery.current()
+        check(recovery.save(baseline), "save first marker")
+        first = sorted(os.listdir(folder))
+        check(len(first) == 1 and first[0].startswith(recovery.PREFIX), first)
+        path_a = os.path.join(folder, first[0])
+        recovery.reset_cache()
+        check(recovery.pending() is None, "matching marker is not offered")
+
+        changed = replace(baseline, ui_scale=baseline.ui_scale + 1.0)
+        check(recovery.save(changed), "save second marker")
+        names = sorted(os.listdir(folder))
+        check(len(names) == 2 and os.path.exists(path_a), "second marker overwrote first")
+        check(recovery.pending() is not None, "second marker is offered")
+        recovery.clear()
+        check(os.path.exists(path_a), "clear removed another instance marker")
+        check(recovery.pending() is None, "matching marker remains after clear")
+
+        # Simulate another process writing a marker after pending() cached the folder.
+        path_b = os.path.join(folder, recovery.PREFIX + "external" + recovery.SUFFIX)
+        with open(path_b, "w", encoding="utf-8") as handle:
+            json.dump({"version": recovery.VERSION, **asdict(changed)}, handle)
+        found = recovery.pending()
+        check(
+            found is not None and abs(found.ui_scale - changed.ui_scale) < 1e-6,
+            "new marker was not noticed",
+        )
+        recovery.clear_pending()
+        check(
+            not os.path.exists(path_b) and os.path.exists(path_a),
+            "clear_pending removed the wrong marker",
+        )
+
+        # The newest actionable marker wins and older ones stay for later.
+        older = replace(baseline, ui_scale=baseline.ui_scale + 1.0)
+        newer = replace(baseline, ui_scale=baseline.ui_scale + 2.0)
+        path_c = os.path.join(folder, recovery.PREFIX + "older" + recovery.SUFFIX)
+        path_d = os.path.join(folder, recovery.PREFIX + "newer" + recovery.SUFFIX)
+        for path, appearance in ((path_c, older), (path_d, newer)):
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"version": recovery.VERSION, **asdict(appearance)}, handle)
+        os.utime(path_c, (1000000000, 1000000000))
+        os.utime(path_d, (2000000000, 2000000000))
+        found = recovery.pending()
+        check(
+            found is not None and abs(found.ui_scale - newer.ui_scale) < 1e-6,
+            "newest marker was not chosen",
+        )
+        recovery.clear_pending()
+        check(
+            os.path.exists(path_c) and not os.path.exists(path_d),
+            "newest marker was not cleared alone",
+        )
+        found = recovery.pending()
+        check(
+            found is not None and abs(found.ui_scale - older.ui_scale) < 1e-6,
+            "older marker was not offered next",
+        )
+        recovery.clear_pending()
+        check(os.path.exists(path_a), "baseline marker disappeared")
+    finally:
+        recovery.folder = original_folder
+        if previous is not None:
+            os.environ["NODEATLAS_RECOVERY_FILE"] = previous
+        recovery.reset_cache()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def main():
     tests = [
         test_view_metrics,
@@ -970,6 +1049,7 @@ def main():
         test_resolve_path,
         test_preview_registration,
         test_recovery_file,
+        test_recovery_markers,
         test_registration,
         test_shortcut_keymap,
         test_version_consistency,

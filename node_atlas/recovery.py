@@ -10,6 +10,8 @@ it never touches the tree, the selection or the view.
 
 The values live in the Blender config folder, not in the .blend, because they
 belong to the session and must survive a restart (report section 5 item 26).
+Each Blender instance writes its own marker file so concurrent instances cannot
+overwrite or clear each other's recovery data.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import uuid
 from dataclasses import asdict, dataclass
 
 import bpy
@@ -27,9 +30,8 @@ from .log import get_logger
 log = get_logger()
 VERSION = 1
 NAME = "pending_export.json"
-
-_PENDING = None
-_LOADED = False
+PREFIX = "pending_export-"
+SUFFIX = ".json"
 
 
 @dataclass
@@ -44,17 +46,73 @@ class Appearance:
     smooth_view: int = 1
 
 
-def path() -> str | None:
-    """Return the recovery file path in the Blender config folder."""
-    override = os.environ.get("NODEATLAS_RECOVERY_FILE")
+_OWNER_PATH: str | None = None
+_MARKERS: list[tuple[str, Appearance]] = []
+_SIGNATURE: tuple | None = None
+_PENDING_PATH: str | None = None
+
+
+def _override() -> str | None:
+    """Return the explicit single-marker path used by tests or isolation."""
+    return os.environ.get("NODEATLAS_RECOVERY_FILE") or None
+
+
+def folder() -> str | None:
+    """Return the folder holding recovery markers, or ``None``."""
+    override = _override()
     if override:
-        return override
+        return os.path.dirname(os.path.abspath(override))
     try:
-        folder = bpy.utils.user_resource("CONFIG", path="node_atlas", create=True)
+        root = bpy.utils.user_resource("CONFIG", path="node_atlas", create=True)
     except Exception as exc:
         log.warning("Could not find the Blender config folder: %s", exc)
         return None
-    return os.path.join(folder, NAME) if folder else None
+    return root or None
+
+
+def _is_marker_name(name: str) -> bool:
+    if name == NAME:
+        return True
+    return name.startswith(PREFIX) and name.endswith(SUFFIX)
+
+
+def _marker_entries() -> list[tuple[str, int, int]]:
+    override = _override()
+    if override:
+        paths = [override]
+    else:
+        root = folder()
+        if root is None:
+            return []
+        try:
+            names = os.listdir(root)
+        except OSError:
+            return []
+        paths = [os.path.join(root, name) for name in names if _is_marker_name(name)]
+    entries: list[tuple[str, int, int]] = []
+    for path in paths:
+        try:
+            if not os.path.isfile(path):
+                continue
+            info = os.stat(path)
+        except OSError:
+            continue
+        entries.append((path, info.st_mtime_ns, info.st_size))
+    return entries
+
+
+def _sorted_entries() -> list[tuple[str, int, int]]:
+    return sorted(_marker_entries(), key=lambda item: (-item[1], item[0]))
+
+
+def _new_target() -> str | None:
+    override = _override()
+    if override:
+        return override
+    root = folder()
+    if root is None:
+        return None
+    return os.path.join(root, f"{PREFIX}{os.getpid()}-{uuid.uuid4().hex}{SUFFIX}")
 
 
 def current() -> Appearance:
@@ -73,14 +131,14 @@ def current() -> Appearance:
 
 
 def save(appearance: Appearance, filepath: str | None = None) -> bool:
-    """Write the marker before the first mutation. Never raises."""
-    target = filepath or path()
+    """Write a marker before the first mutation. Never raises."""
+    target = filepath or _new_target()
     if target is None:
         return False
     try:
-        folder = os.path.dirname(target)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
+        directory = os.path.dirname(target)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
         temporary = target + ".tmp"
         with open(temporary, "w", encoding="utf-8") as handle:
             json.dump({"version": VERSION, **asdict(appearance)}, handle)
@@ -88,16 +146,13 @@ def save(appearance: Appearance, filepath: str | None = None) -> bool:
     except (OSError, TypeError, ValueError) as exc:
         log.warning("Could not write the editor recovery file: %s", exc)
         return False
-    if filepath is None:
-        _cache(None)
+    global _OWNER_PATH
+    _OWNER_PATH = target
+    _invalidate()
     return True
 
 
-def load(filepath: str | None = None) -> Appearance | None:
-    """Read a marker, or ``None`` when it is absent or malformed."""
-    target = filepath or path()
-    if target is None:
-        return None
+def _load_file(target: str) -> Appearance | None:
     try:
         with open(target, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -109,47 +164,90 @@ def load(filepath: str | None = None) -> Appearance | None:
     return _appearance(data)
 
 
+def load(filepath: str | None = None) -> Appearance | None:
+    """Read the newest marker, or ``None`` when it is absent or malformed."""
+    if filepath is not None:
+        return _load_file(filepath)
+    override = _override()
+    if override:
+        return _load_file(override)
+    for path, _mtime, _size in _sorted_entries():
+        appearance = _load_file(path)
+        if appearance is not None:
+            return appearance
+    return None
+
+
+def _remove(target: str) -> None:
+    try:
+        os.remove(target)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        log.warning("Could not remove the editor recovery file: %s", exc)
+
+
 def clear(filepath: str | None = None) -> None:
-    """Remove the marker. Never raises."""
-    target = filepath or path()
+    """Remove this instance's marker (or *filepath*). Never raises."""
+    global _OWNER_PATH
+    target = filepath if filepath is not None else _OWNER_PATH
+    if target is None:
+        target = _override()
     if target is not None:
-        try:
-            os.remove(target)
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            log.warning("Could not remove the editor recovery file: %s", exc)
-    if filepath is None:
-        _cache(None)
+        _remove(target)
+        if target == _OWNER_PATH:
+            _OWNER_PATH = None
+    _invalidate()
+
+
+def clear_pending() -> None:
+    """Remove the marker :func:`pending` offered last. Never raises."""
+    global _OWNER_PATH
+    target = _PENDING_PATH
+    if target is not None:
+        _remove(target)
+        if target == _OWNER_PATH:
+            _OWNER_PATH = None
+    _invalidate()
+
+
+def _invalidate() -> None:
+    global _MARKERS, _SIGNATURE, _PENDING_PATH
+    _MARKERS = []
+    _SIGNATURE = None
+    _PENDING_PATH = None
 
 
 def reset_cache() -> None:
-    """Forget the cached marker; the next :func:`pending` reads the file."""
-    global _LOADED
-    _cache(None)
-    _LOADED = False
+    """Forget the cached markers; the next :func:`pending` reads the folder."""
+    _invalidate()
 
 
 def pending() -> Appearance | None:
-    """Return the interrupted appearance when it still needs a restore.
+    """Return the newest interrupted appearance that still needs a restore.
 
-    A marker whose values already match the preferences means Blender did not
-    save them before it exited: there is nothing to fix, so the panel stays
-    clean and the file is left for another Blender instance.
+    The cache is keyed by the marker list (path, mtime, size), so a file
+    written by another Blender instance is noticed without a restart. A marker
+    whose values already match the preferences means Blender did not save them
+    before it exited: it is skipped and left for another instance.
     """
-    global _PENDING, _LOADED
-    if not _LOADED:
-        _PENDING = load()
-        _LOADED = True
-    appearance = _PENDING
-    if appearance is None:
-        return None
-    if not actionable(appearance):
-        # The values already match, so Blender did not save them before it
-        # exited. Keep the file: another Blender instance may be exporting and
-        # may still need it.
-        return None
-    return appearance
+    global _MARKERS, _SIGNATURE, _PENDING_PATH
+    entries = _sorted_entries()
+    signature = tuple(entries)
+    if signature != _SIGNATURE:
+        markers: list[tuple[str, Appearance]] = []
+        for path, _mtime, _size in entries:
+            appearance = _load_file(path)
+            if appearance is not None:
+                markers.append((path, appearance))
+        _MARKERS = markers
+        _SIGNATURE = signature
+    for path, appearance in _MARKERS:
+        if actionable(appearance):
+            _PENDING_PATH = path
+            return appearance
+    _PENDING_PATH = None
+    return None
 
 
 def actionable(appearance: Appearance) -> bool:
@@ -203,12 +301,6 @@ def apply(appearance: Appearance) -> tuple[list[str], list[str]]:
     except Exception as exc:
         errors.append(f"smooth_view restore failed: {exc}")
     return errors, warnings
-
-
-def _cache(appearance: Appearance | None) -> None:
-    global _PENDING, _LOADED
-    _PENDING = appearance
-    _LOADED = True
 
 
 def _appearance(data) -> Appearance | None:

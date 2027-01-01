@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import tempfile
@@ -135,6 +136,27 @@ print("NodeAtlas estimate test output:", OUT)
 try:
     bpy.ops.preferences.addon_enable(module="node_atlas")
     state["before"] = setup()
+    from node_atlas import bounds, preview
+
+    prefs = bpy.context.preferences.addons["node_atlas"].preferences
+    saved_dpi = prefs.output_dpi
+    prefs.output_dpi = 600
+    try:
+        view = bpy.context.preferences.view.ui_scale
+        system = bpy.context.preferences.system.ui_scale
+        ui_prop = bpy.context.preferences.view.bl_rna.properties["ui_scale"]
+        max_view = float(getattr(ui_prop, "hard_max", 6.0))
+        plan = bounds.plan_density(600, system, view, max_view)
+        if plan.view_scale <= view + 1e-6:
+            fail("600 DPI did not require a Resolution Scale raise")
+        high = preview.estimate(bpy.context, prefs)
+        if high is None:
+            fail("the high-DPI estimate is unavailable")
+        expected_pad = max(16, math.ceil(8 * plan.view_scale))
+        if high.layout.pad != expected_pad:
+            fail(f"high-DPI layout pad {high.layout.pad} != {expected_pad}")
+    finally:
+        prefs.output_dpi = saved_dpi
     state["estimate"] = estimate()
     state["variants"] = [list(state["estimate"])]
     for direction in ("zoom_in", "zoom_out", "zoom_out"):

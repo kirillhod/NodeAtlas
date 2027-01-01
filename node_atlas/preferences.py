@@ -137,6 +137,8 @@ class NodeAtlasPreferences(bpy.types.AddonPreferences):
         name="Default Directory",
         description="Folder for quick exports; clear it to ask for a path every time",
         subtype="DIR_PATH",
+        # Evaluated at import on purpose: RNA needs a concrete default, and an
+        # empty string already means "ask for a path every time".
         default=default_output_dir(),
     )
     filename_pattern: bpy.props.StringProperty(
